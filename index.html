@@ -563,7 +563,87 @@
         if (!animate) entry.flow.animated = true;
       }
 
+      /* Count the main readout through successive displayed values. */
+      var COUNT_STEP_MS = 30;
+      var COUNT_MAX_MS = 320;
+      var countFrom = 0, countTo = 0, countCurrent = 0;
+      var countStart = 0, countDuration = 0, countFrame = 0;
+      var countUnit = null;
+      var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+      // Positions follow the existing readout format: tenths below 10,
+      // whole numbers from 10 up, and thousandths for Mach.
+      function countIndex(text, unit) {
+        var v = Number(text);
+        if (unit === "mach") return Math.round(v * 1000);
+        if (v < 10) return Math.round(v * 10);
+        return 100 + Math.round(v - 10);
+      }
+
+      function countText(index) {
+        if (countUnit === "mach") return (index / 1000).toFixed(3);
+        if (index < 100) return (index / 10).toFixed(1);
+        return String(10 + index - 100);
+      }
+
+      function paintCount(index) {
+        countCurrent = index;
+        var text = countText(index);
+        var entry = flowEntries.get(bigNum);
+        if (!entry) {
+          entry = { text: text, flow: null, formatKey: null };
+          flowEntries.set(bigNum, entry);
+          drawNumber(bigNum, entry, false);
+        } else if (entry.text !== text) {
+          entry.text = text;
+          drawNumber(bigNum, entry, false);
+        }
+      }
+
+      function finishCount() {
+        if (countFrame) cancelAnimationFrame(countFrame);
+        countFrame = 0;
+        paintCount(countTo);
+      }
+
+      function countStep(now) {
+        countFrame = 0;
+        var progress = countDuration > 0 ? Math.min(1, Math.max(0, (now - countStart) / countDuration)) : 1;
+        if (reducedMotion.matches || progress >= 1) {
+          paintCount(countTo);
+          return;
+        }
+        paintCount(countFrom + Math.round((countTo - countFrom) * progress));
+        countFrame = requestAnimationFrame(countStep);
+      }
+
+      function animateCount(text) {
+        var unit = state.unit.id;
+        var target = countIndex(text, unit);
+        var initial = countUnit === null || countUnit !== unit;
+        if (!initial && target === countTo) return;
+        if (countFrame) cancelAnimationFrame(countFrame);
+        countFrame = 0;
+        countUnit = unit;
+        countTo = target;
+        if (initial || reducedMotion.matches || document.hidden || countCurrent === target) {
+          paintCount(target);
+          return;
+        }
+        countFrom = countCurrent;
+        countStart = performance.now();
+        countDuration = Math.min(COUNT_MAX_MS, Math.abs(countTo - countFrom) * COUNT_STEP_MS);
+        countFrame = requestAnimationFrame(countStep);
+      }
+
+      if (reducedMotion.addEventListener) {
+        reducedMotion.addEventListener("change", function () {
+          if (reducedMotion.matches && countUnit !== null) finishCount();
+        });
+      }
+
       function setNumber(el, text) {
+        if (el === bigNum) { animateCount(text); return; }
         if (el !== bigNum) {
           if (el.textContent !== text) el.textContent = text;
           return;

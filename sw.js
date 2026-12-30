@@ -1,6 +1,6 @@
 "use strict";
 const CACHE_PREFIX = "speedometer-";
-const CACHE = CACHE_PREFIX + "v6";
+const CACHE = CACHE_PREFIX + "v7";
 const ASSETS = [
   "./",
   "./manifest.json",

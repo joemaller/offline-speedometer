@@ -1,12 +1,20 @@
 "use strict";
 const CACHE_PREFIX = "speedometer-";
-const CACHE = CACHE_PREFIX + "v4";
+const CACHE = CACHE_PREFIX + "v5";
 const ASSETS = [
   "./",
   "./manifest.json",
   "./apple-touch-icon.png",
   "./icon-192.png",
-  "./icon-512.png"
+  "./icon-512.png",
+  "./vendor/number-flow/index.js",
+  "./vendor/number-flow/csp.js",
+  "./vendor/number-flow/lite.js",
+  "./vendor/number-flow/plugins.js",
+  "./vendor/number-flow/ssr-DvIINv8w.js",
+  "./vendor/number-flow/esm-env/index.js",
+  "./vendor/number-flow/LICENSE.md",
+  "./vendor/number-flow/esm-env/LICENSE"
 ];
 
 self.addEventListener("install", function (event) {

@@ -1,6 +1,6 @@
 # Offline Speedometer
 
-An offline-capable GPS speedometer progressive web app for the iPhone Home Screen. It shows smoothed speed readings and is a single HTML file, with no tracking and no backend.
+An offline-capable GPS speedometer progressive web app for the iPhone Home Screen. It shows smoothed speed readings and is a static site, with no tracking and no backend.
 
 **[Open Offline Speedometer](https://joemaller.github.io/offline-speedometer/)**
 
@@ -41,3 +41,7 @@ I asked Muse, an AI assistant, to make me a speedometer web app. It worked, but 
 I moved it onto a small home server and served it over Tailscale, adding a proper icon, its own manifest, and offline caching. Offline support matters to me because I'm often somewhere without cell service.
 
 After putting it in a GitHub repo, I listed a few improvements: move the GPS status out from under the iPhone status bar, tuck the Demo button out of the way, remove the big hub in the center, use a lighter font for the speed, and average the readings to fix jitter. It's now published on GitHub Pages, where it updates whenever code is pushed.
+
+## Credits
+
+Animated number transitions use [NumberFlow](https://github.com/barvian/number-flow), bundled locally so they also work offline. See its [MIT license](vendor/number-flow/LICENSE.md) and the [esm-env license](vendor/number-flow/esm-env/LICENSE).

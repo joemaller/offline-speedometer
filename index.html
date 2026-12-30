@@ -46,7 +46,7 @@
         color: var(--ink);
         font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
         -webkit-font-smoothing: antialiased;
-        padding-top: calc(14px + env(safe-area-inset-top, 0px));
+        padding-top: calc(48px + env(safe-area-inset-top, 0px));
         padding-right: calc(14px + env(safe-area-inset-right, 0px));
         padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
         padding-left: calc(14px + env(safe-area-inset-left, 0px));
@@ -56,9 +56,10 @@
 
       /* Status row */
       .status-row {
-        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
         min-height: 36px; padding-bottom: 10px; border-bottom: 1px solid var(--line);
       }
+      .status-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
       .status {
         display: inline-flex; align-items: center; gap: 9px;
         font-size: 0.95rem; font-weight: 600; color: var(--muted);
@@ -72,8 +73,10 @@
       @media (prefers-reduced-motion: reduce) { .dot.wait { animation: none; } }
       .accuracy {
         font-family: var(--mono); font-size: 0.88rem; color: var(--muted);
-        font-variant-numeric: tabular-nums; white-space: nowrap;
+        font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.35; min-height: 1.35em;
       }
+      number-flow { font: inherit; font-variant-numeric: tabular-nums; letter-spacing: inherit; }
+      .readout .num number-flow { display: block; width: fit-content; margin: -0.125em auto; }
 
       /* Dial — no container, sits directly on the ground */
       .dial-wrap { position: relative; padding: 2px 0 0; }
@@ -113,15 +116,19 @@
       .demo-flag.on { display: block; }
 
       /* Buttons — the only boxed elements */
-      .controls { display: flex; gap: 10px; }
       button { font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
       button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
       .start-btn {
-        flex: 1; min-height: 58px; border: 1px solid var(--accent);
+        display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+        min-width: 88px; min-height: 40px; padding: 6px 12px;
+        border: 1px solid var(--accent);
         background: var(--accent); color: var(--accent-ink);
-        font-size: 1.1rem; font-weight: 800;
-        letter-spacing: 0.06em; text-transform: uppercase;
+        font-size: 0.85rem; font-weight: 600;
+        letter-spacing: 0.02em;
       }
+      .start-btn svg { width: 12px; height: 12px; fill: currentColor; flex: none; }
+      .start-btn .icon-pause, .start-btn.running .icon-play { display: none; }
+      .start-btn.running .icon-pause { display: block; }
       .start-btn.running { background: var(--chip); color: var(--ink); border-color: var(--line-strong); }
       .demo-btn {
         min-height: 58px; padding: 0 18px;
@@ -217,26 +224,29 @@
     <main>
       <div class="status-row">
         <span class="status"><span class="dot" id="dot"></span><span id="statusText">Ready</span></span>
-        <span class="accuracy" id="accuracy"></span>
+        <div class="status-right">
+          <span class="accuracy" id="accuracy"></span>
+          <button class="start-btn" id="startBtn" type="button" aria-label="Start GPS">
+            <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11L13 8z"/></svg>
+            <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3h3v10h-3zM9.5 3h3v10h-3z"/></svg>
+            <span id="startLabel">Start</span>
+          </button>
+        </div>
       </div>
 
       <section class="dial-wrap" aria-label="Speedometer dial">
         <span class="demo-flag" id="demoFlag">DEMO</span>
         <svg id="dial" viewBox="0 0 340 300" role="img" aria-label="Analog speed gauge">
           <path class="arc-track" id="arcTrack" d="" />
-          <path class="arc-value" id="arcValue" d="" />
+          <path class="arc-value" id="arcValue" d="" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="1" />
           <g id="ticks"></g>
-          <polygon class="needle" id="needle" points="" />
+          <polygon class="needle" id="needle" points="164,168 168.5,64 171.5,64 176,168" transform="rotate(-120 170 168)" />
         </svg>
         <div class="readout">
           <div class="num" id="bigNum">0.0</div>
           <div class="unit" id="bigUnit">miles per hour</div>
         </div>
       </section>
-
-      <div class="controls">
-        <button class="start-btn" id="startBtn" type="button">Start GPS</button>
-      </div>
 
       <div class="message" id="message" role="alert"></div>
 
@@ -281,8 +291,7 @@
             an icon on your home screen for quick access.</li>
         </ol>
         <p>
-          One honest limit: this page is a single self-contained file with no external requests,
-          so there is nothing extra to download &mdash; but it cannot install its own offline
+          One honest limit: this page makes no external requests &mdash; but it cannot install its own offline
           cache inside Muse or your browser. Reopening it from scratch with no connection
           therefore depends on the app or browser having kept it cached, which is not guaranteed.
           Opening it before you lose signal, and leaving it open, is the reliable way.
@@ -427,21 +436,18 @@
         }
       }
 
+      // Draw the full arc once. Only its dash offset changes as the speed changes.
+      arcValue.setAttribute("d", arcTrack.getAttribute("d"));
+      var lastNeedleFraction = null;
       function renderNeedle() {
         var v = state.displaySpeed * state.unit.factor;
         var f = Math.max(0, Math.min(1, v / state.scaleMax));
-        var tip = polar(104, f);
-        var a = (-120 + 240 * f) * Math.PI / 180;
-        var px = Math.cos(a), py = Math.sin(a); // perpendicular
-        var b1 = [CX + Math.sin(a) * 20 + px * 4.5, CY - Math.cos(a) * 20 + py * 4.5];
-        var tail = [CX, CY];
-        var b2 = [CX + Math.sin(a) * 20 - px * 4.5, CY - Math.cos(a) * 20 - py * 4.5];
-        needle.setAttribute("points",
-          tip[0].toFixed(1) + "," + tip[1].toFixed(1) + " " +
-          b1[0].toFixed(1) + "," + b1[1].toFixed(1) + " " +
-          tail[0].toFixed(1) + "," + tail[1].toFixed(1) + " " +
-          b2[0].toFixed(1) + "," + b2[1].toFixed(1));
-        arcValue.setAttribute("d", f > 0.004 ? arcPath(R_ARC, 0, f) : "");
+        if (f === lastNeedleFraction) return;
+        lastNeedleFraction = f;
+        needle.setAttribute("transform", "rotate(" + (-120 + 240 * f) + " " + CX + " " + CY + ")");
+        arcValue.setAttribute("stroke-dashoffset", String(1 - f));
+        var visibility = f > 0.004 ? "visible" : "hidden";
+        if (arcValue.style.visibility !== visibility) arcValue.style.visibility = visibility;
       }
 
       /* ---------- Unit tiles ---------- */
@@ -471,28 +477,91 @@
           if (v <= u.ladder[i] * 0.92) { state.scaleMax = u.ladder[i]; break; }
         }
         renderScale();
+        renderNeedle();
         refreshText(true);
       }
 
       /* ---------- Text refresh ---------- */
-      var lastBig = "", lastTiles = {};
+      var NUMBER_UPDATE_MS = 350; // fewer than 3 numeric updates per second
+      var textDirty = true, statsDirty = true, nextNumberUpdate = 0, lastNumericSpeed = null;
+      var flowsReady = false;
+      var flowEntries = new Map();
+
       function numericSpeed() {
         return lastValidSpeedAt !== null &&
           (state.mode === "gps" || state.mode === "waiting" || state.mode === "paused")
           ? state.targetSpeed : state.displaySpeed;
       }
-      function refreshText(force) {
-        var current = numericSpeed();
-        var big = fmtSpeed(current, state.unit);
-        if (force || big !== lastBig) { bigNum.textContent = big; lastBig = big; }
-        UNITS.forEach(function (u) {
-          var t = fmtSpeed(current, u);
-          if (force || lastTiles[u.id] !== t) {
-            tileEls[u.id].querySelector(".v").textContent = t;
-            lastTiles[u.id] = t;
-          }
+
+      function setPlain(id, text) {
+        var el = $(id);
+        if (el.textContent !== text) el.textContent = text;
+      }
+
+      function drawNumber(el, entry, animate) {
+        var match = /^(-?\d+(?:\.\d+)?)(s)?$/.exec(entry.text);
+        if (!flowsReady || !match) {
+          if (entry.flow) entry.flow = null;
+          el.textContent = entry.text;
+          return;
+        }
+        var raw = match[1], suffix = match[2] || "";
+        if (!entry.flow) {
+          var flow = document.createElement("number-flow");
+          flow.locales = "en-US";
+          flow.respectMotionPreference = true;
+          flow.transformTiming = { duration: 280, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
+          flow.spinTiming = { duration: 280, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
+          flow.opacityTiming = { duration: 180, easing: "ease-out" };
+          entry.flow = flow;
+          el.replaceChildren(flow);
+        }
+        var decimals = raw.indexOf(".") >= 0 ? raw.split(".")[1].length : 0;
+        var formatKey = decimals + suffix;
+        if (entry.formatKey !== formatKey) {
+          entry.flow.format = {
+            minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: false
+          };
+          entry.flow.numberSuffix = suffix;
+          entry.formatKey = formatKey;
+        }
+        if (!animate) entry.flow.animated = false;
+        entry.flow.update(Number(raw));
+        if (!animate) entry.flow.animated = true;
+      }
+
+      function setNumber(el, text) {
+        var entry = flowEntries.get(el);
+        if (entry && entry.text === text) return;
+        if (!entry) {
+          entry = { text: text, flow: null, formatKey: null };
+          flowEntries.set(el, entry);
+        }
+        entry.text = text;
+        drawNumber(el, entry, true);
+      }
+
+      if (window.customElements) {
+        customElements.whenDefined("number-flow").then(function () {
+          flowsReady = true;
+          flowEntries.forEach(function (entry, el) { drawNumber(el, entry, false); });
         });
-        refreshStats();
+      }
+
+      function refreshText(force) {
+        if (!force) { textDirty = true; return; }
+        renderNumbers();
+      }
+
+      function renderNumbers() {
+        nextNumberUpdate = performance.now() + NUMBER_UPDATE_MS;
+        textDirty = false;
+        var current = numericSpeed();
+        setNumber(bigNum, fmtSpeed(current, state.unit));
+        UNITS.forEach(function (u) {
+          setNumber(tileEls[u.id].querySelector(".v"), fmtSpeed(current, u));
+        });
+        renderStats();
       }
 
       function tripElapsedMs() {
@@ -501,50 +570,58 @@
         return ms;
       }
 
-      function refreshStats() {
-        var u = state.unit;
-        $("tripTime").textContent = "Trip " + fmtClock(tripElapsedMs());
-        $("statMaxLabel").textContent = "Max " + u.label;
-        $("statMax").textContent = state.maxSpeed > 0 ? fmtSpeed(state.maxSpeed, u) : "—";
-        $("statDistLabel").textContent = "Distance " + u.dist;
-        var d = state.distance * u.distFactor;
-        $("statDist").textContent = state.distance > 0 ? (d < 10 ? d.toFixed(2) : d.toFixed(1)) : "—";
-        $("statAvgLabel").textContent = "Avg " + u.label;
-        var elapsed = tripElapsedMs() / 1000;
-        $("statAvg").textContent = (elapsed > 5 && state.distance > 0)
-          ? fmtSpeed(state.distance / elapsed, u) : "—";
-        if (state.heading != null) {
-          $("statHeadingLabel").textContent = "Course (GPS)";
-          $("statHeading").textContent = compass(state.heading) + " " + Math.round(state.heading) + "°";
-        } else if (state.compass != null) {
-          $("statHeadingLabel").textContent = "Heading (compass)";
-          $("statHeading").textContent = compass(state.compass) + " " + Math.round(state.compass) + "°";
-        } else {
-          $("statHeadingLabel").textContent = "Course (GPS)";
-          $("statHeading").textContent = "—";
-        }
-        $("statCompass").textContent = state.compass == null
-          ? "—" : compass(state.compass) + " " + Math.round(state.compass) + "°";
-        $("statMotion").textContent = state.motion == null ? "—" : state.motion.toFixed(1);
-        $("statFix").textContent = state.lastFixAt
-          ? Math.max(0, Math.round((Date.now() - state.lastFixAt) / 1000)) + "s" : "—";
-        if (u.imperial) {
-          $("statAltLabel").textContent = "Altitude ft";
-          $("statAlt").textContent = state.altitude == null ? "—" : String(Math.round(state.altitude * 3.28084));
-          $("statPaceLabel").textContent = "Pace /mi";
-          $("statPace").textContent = fmtPace(numericSpeed(), 1609.344);
-        } else {
-          $("statAltLabel").textContent = "Altitude m";
-          $("statAlt").textContent = state.altitude == null ? "—" : String(Math.round(state.altitude));
-          $("statPaceLabel").textContent = "Pace /km";
-          $("statPace").textContent = fmtPace(numericSpeed(), 1000);
-        }
+      function renderAccuracy() {
+        var u = state.unit, accuracyText;
         if (state.accuracy != null && (state.mode === "gps" || state.mode === "waiting")) {
-          accuracyEl.textContent = u.imperial
+          accuracyText = u.imperial
             ? "GPS ±" + Math.round(state.accuracy * 3.28084) + " ft"
             : "GPS ±" + Math.round(state.accuracy) + " m";
         } else {
-          accuracyEl.textContent = "";
+          accuracyText = "";
+        }
+        if (accuracyEl.textContent !== accuracyText) accuracyEl.textContent = accuracyText;
+      }
+
+      function refreshStats() { statsDirty = true; renderAccuracy(); }
+      function renderStats() {
+        statsDirty = false;
+        renderAccuracy();
+        var u = state.unit;
+        setPlain("tripTime", "Trip " + fmtClock(tripElapsedMs()));
+        setPlain("statMaxLabel", "Max " + u.label);
+        setNumber($("statMax"), state.maxSpeed > 0 ? fmtSpeed(state.maxSpeed, u) : "—");
+        setPlain("statDistLabel", "Distance " + u.dist);
+        var d = state.distance * u.distFactor;
+        setNumber($("statDist"), state.distance > 0 ? (d < 10 ? d.toFixed(2) : d.toFixed(1)) : "—");
+        setPlain("statAvgLabel", "Avg " + u.label);
+        var elapsed = tripElapsedMs() / 1000;
+        setNumber($("statAvg"), (elapsed > 5 && state.distance > 0)
+          ? fmtSpeed(state.distance / elapsed, u) : "—");
+        if (state.heading != null) {
+          setPlain("statHeadingLabel", "Course (GPS)");
+          setPlain("statHeading", compass(state.heading) + " " + Math.round(state.heading) + "°");
+        } else if (state.compass != null) {
+          setPlain("statHeadingLabel", "Heading (compass)");
+          setPlain("statHeading", compass(state.compass) + " " + Math.round(state.compass) + "°");
+        } else {
+          setPlain("statHeadingLabel", "Course (GPS)");
+          setPlain("statHeading", "—");
+        }
+        setPlain("statCompass", state.compass == null
+          ? "—" : compass(state.compass) + " " + Math.round(state.compass) + "°");
+        setNumber($("statMotion"), state.motion == null ? "—" : state.motion.toFixed(1));
+        setNumber($("statFix"), state.lastFixAt
+          ? Math.max(0, Math.round((Date.now() - state.lastFixAt) / 1000)) + "s" : "—");
+        if (u.imperial) {
+          setPlain("statAltLabel", "Altitude ft");
+          setNumber($("statAlt"), state.altitude == null ? "—" : String(Math.round(state.altitude * 3.28084)));
+          setPlain("statPaceLabel", "Pace /mi");
+          setPlain("statPace", fmtPace(numericSpeed(), 1609.344));
+        } else {
+          setPlain("statAltLabel", "Altitude m");
+          setNumber($("statAlt"), state.altitude == null ? "—" : String(Math.round(state.altitude)));
+          setPlain("statPaceLabel", "Pace /km");
+          setPlain("statPace", fmtPace(numericSpeed(), 1000));
         }
       }
 
@@ -557,8 +634,10 @@
           mode === "error" ? " err" :
           mode === "demo" ? " demo" : "");
         demoFlag.className = "demo-flag" + (mode === "demo" ? " on" : "");
+        renderAccuracy();
         var running = mode === "gps" || mode === "waiting";
-        startBtn.textContent = running ? "Pause" : (mode === "paused" ? "Resume GPS" : "Start GPS");
+        setPlain("startLabel", running ? "Pause" : (mode === "paused" ? "Resume" : "Start"));
+        startBtn.setAttribute("aria-label", running ? "Pause GPS" : (mode === "paused" ? "Resume GPS" : "Start GPS"));
         startBtn.className = "start-btn" + (running ? " running" : "");
         demoBtn.textContent = mode === "demo" ? "Stop demo" : "Demo";
       }
@@ -827,7 +906,7 @@
         state.tripElapsedBefore = 0;
         state.tripStart = state.runningSince ? Date.now() : null;
         if (state.runningSince) state.runningSince = Date.now();
-        refreshStats();
+        renderStats();
       });
 
       /* ---------- Animation loop ---------- */
@@ -860,7 +939,12 @@
         pickScale();
         renderNeedle();
 
-        if (now - lastTextAt > 120) { refreshText(false); lastTextAt = now; }
+        // Demo and animations that change displaySpeed also change the numeric readout.
+        if ((textDirty || statsDirty || numericSpeed() !== lastNumericSpeed) &&
+            performance.now() >= nextNumberUpdate) {
+          lastNumericSpeed = numericSpeed();
+          renderNumbers();
+        }
 
         // Flag a stale fix (tunnel, indoors) without dropping the watch.
         if (now - lastStaleCheck > 1000) {
@@ -887,6 +971,9 @@
       setStatus("idle", "Ready");
       renderNeedle();
       scheduleFrame();
+    </script>
+    <script type="module">
+      import "./vendor/number-flow/index.js";
     </script>
     <script>
       if ("serviceWorker" in navigator) {

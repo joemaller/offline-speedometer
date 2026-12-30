@@ -22,7 +22,7 @@ After the first load, the app works offline.
 
 ## Updating
 
-Push changes to `main`, and GitHub Pages will redeploy the site automatically. When you change cached files, bump the cache name in `sw.js` (for example, from `speedometer-v4` to `speedometer-v5`) so installed copies pick up the new version.
+Push changes to `main`, and GitHub Pages will redeploy the site automatically. When you change cached files, bump the cache name in `sw.js` (for example, from `speedometer-v5` to `speedometer-v6`) so installed copies pick up the new version.
 
 ## Local development
 
@@ -44,4 +44,4 @@ After putting it in a GitHub repo, I listed a few improvements: move the GPS sta
 
 ## Credits
 
-Animated number transitions use [NumberFlow](https://github.com/barvian/number-flow), bundled locally so they also work offline. See its [MIT license](vendor/number-flow/LICENSE.md) and the [esm-env license](vendor/number-flow/esm-env/LICENSE).
+Animated transitions for the main speed readout use [NumberFlow](https://github.com/barvian/number-flow), bundled locally so they also work offline. See its [MIT license](vendor/number-flow/LICENSE.md) and the [esm-env license](vendor/number-flow/esm-env/LICENSE).

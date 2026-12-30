@@ -46,7 +46,10 @@
         color: var(--ink);
         font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
         -webkit-font-smoothing: antialiased;
-        padding: 14px 14px max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+        padding-top: calc(14px + env(safe-area-inset-top, 0px));
+        padding-right: calc(14px + env(safe-area-inset-right, 0px));
+        padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+        padding-left: calc(14px + env(safe-area-inset-left, 0px));
         min-height: 100dvh;
       }
       main { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
@@ -84,21 +87,20 @@
       .arc-track { fill: none; stroke: var(--track); stroke-width: 14; stroke-linecap: butt; }
       .arc-value { fill: none; stroke: var(--accent); stroke-width: 14; stroke-linecap: butt; }
       .needle { fill: var(--accent); }
-      .hub { fill: var(--ink); }
-      .hub-core { fill: var(--bg); }
       .readout {
         position: absolute; left: 0; right: 0; top: 61%;
         text-align: center; pointer-events: none;
       }
       .readout .num {
-        font-family: var(--mono);
+        font-family: -apple-system, "SF Pro Display", system-ui, sans-serif;
         font-size: clamp(56px, 18vw, 96px);
-        line-height: 0.95; font-weight: 700; letter-spacing: -0.04em;
+        line-height: 0.95; font-weight: 300; letter-spacing: -0.02em;
         font-variant-numeric: tabular-nums; color: var(--ink);
       }
       .readout .unit {
-        font-family: var(--mono); font-size: 0.95rem; font-weight: 600;
-        letter-spacing: 0.08em; text-transform: uppercase;
+        font-family: -apple-system, "SF Pro Display", system-ui, sans-serif;
+        font-size: 0.95rem; font-weight: 500;
+        letter-spacing: 0.03em; text-transform: uppercase;
         color: var(--muted); margin-top: 6px;
       }
       .demo-flag {
@@ -128,6 +130,7 @@
         font-weight: 700; font-size: 1rem;
         letter-spacing: 0.06em; text-transform: uppercase;
       }
+      details.offline .demo-btn { display: block; min-height: 48px; margin: 12px 0; }
       .demo-btn:hover, .reset-btn:hover, .unit-tile:hover { border-color: var(--muted); }
 
       /* Message — ruled off, not boxed */
@@ -224,8 +227,6 @@
           <path class="arc-value" id="arcValue" d="" />
           <g id="ticks"></g>
           <polygon class="needle" id="needle" points="" />
-          <circle class="hub" cx="170" cy="168" r="13" />
-          <circle class="hub-core" cx="170" cy="168" r="5" />
         </svg>
         <div class="readout">
           <div class="num" id="bigNum">0.0</div>
@@ -235,7 +236,6 @@
 
       <div class="controls">
         <button class="start-btn" id="startBtn" type="button">Start GPS</button>
-        <button class="demo-btn" id="demoBtn" type="button">Demo</button>
       </div>
 
       <div class="message" id="message" role="alert"></div>
@@ -292,11 +292,17 @@
           It is deliberately not used to calculate speed &mdash; accelerometers drift too much
           for that; GPS is the speed source.
         </p>
+        <button class="demo-btn" id="demoBtn" type="button">Demo</button>
       </details>
     </main>
 
     <script>
       "use strict";
+
+      /* ---------- Speed smoothing settings ---------- */
+      var SPEED_SMOOTHING_WINDOW_MS = 4000; // time-weighted average of recent GPS speeds
+      var SPEED_STALE_AFTER_MS = 5000;      // start decaying if no valid speed arrives
+      var SPEED_DECAY_MS = 3000;            // time to decay from the last average to zero
 
       /* ---------- Units: everything is stored internally in metres/second ---------- */
       var UNITS = [
@@ -427,9 +433,9 @@
         var tip = polar(104, f);
         var a = (-120 + 240 * f) * Math.PI / 180;
         var px = Math.cos(a), py = Math.sin(a); // perpendicular
-        var b1 = [CX + px * 6, CY + py * 6];
-        var tail = [CX - Math.sin(a) * 17, CY + Math.cos(a) * 17];
-        var b2 = [CX - px * 6, CY - py * 6];
+        var b1 = [CX + Math.sin(a) * 20 + px * 4.5, CY - Math.cos(a) * 20 + py * 4.5];
+        var tail = [CX, CY];
+        var b2 = [CX + Math.sin(a) * 20 - px * 4.5, CY - Math.cos(a) * 20 - py * 4.5];
         needle.setAttribute("points",
           tip[0].toFixed(1) + "," + tip[1].toFixed(1) + " " +
           b1[0].toFixed(1) + "," + b1[1].toFixed(1) + " " +
@@ -470,11 +476,17 @@
 
       /* ---------- Text refresh ---------- */
       var lastBig = "", lastTiles = {};
+      function numericSpeed() {
+        return lastValidSpeedAt !== null &&
+          (state.mode === "gps" || state.mode === "waiting" || state.mode === "paused")
+          ? state.targetSpeed : state.displaySpeed;
+      }
       function refreshText(force) {
-        var big = fmtSpeed(state.displaySpeed, state.unit);
+        var current = numericSpeed();
+        var big = fmtSpeed(current, state.unit);
         if (force || big !== lastBig) { bigNum.textContent = big; lastBig = big; }
         UNITS.forEach(function (u) {
-          var t = fmtSpeed(state.displaySpeed, u);
+          var t = fmtSpeed(current, u);
           if (force || lastTiles[u.id] !== t) {
             tileEls[u.id].querySelector(".v").textContent = t;
             lastTiles[u.id] = t;
@@ -520,12 +532,12 @@
           $("statAltLabel").textContent = "Altitude ft";
           $("statAlt").textContent = state.altitude == null ? "—" : String(Math.round(state.altitude * 3.28084));
           $("statPaceLabel").textContent = "Pace /mi";
-          $("statPace").textContent = fmtPace(state.displaySpeed, 1609.344);
+          $("statPace").textContent = fmtPace(numericSpeed(), 1609.344);
         } else {
           $("statAltLabel").textContent = "Altitude m";
           $("statAlt").textContent = state.altitude == null ? "—" : String(Math.round(state.altitude));
           $("statPaceLabel").textContent = "Pace /km";
-          $("statPace").textContent = fmtPace(state.displaySpeed, 1000);
+          $("statPace").textContent = fmtPace(numericSpeed(), 1000);
         }
         if (state.accuracy != null && (state.mode === "gps" || state.mode === "waiting")) {
           accuracyEl.textContent = u.imperial
@@ -582,6 +594,81 @@
         return 2 * R * Math.asin(Math.sqrt(a));
       }
 
+      /* ---------- Time-weighted speed average ----------
+         Linear segments between valid readings integrate speed over time,
+         so a burst of closely spaced fixes has no extra influence. */
+      var speedSamples = []; // { t: ms, v: m/s }
+      var lastValidSpeedAt = null;
+      var lastSmoothedSpeed = 0;
+      var previousSpeedSample = null;
+
+      function resetSpeedSmoothing() {
+        speedSamples = [];
+        lastValidSpeedAt = null;
+        previousSpeedSample = null;
+        lastSmoothedSpeed = 0;
+      }
+
+      function pruneSpeedSamples(now) {
+        var cutoff = now - SPEED_SMOOTHING_WINDOW_MS;
+        if (!speedSamples.length) return;
+        var newest = speedSamples[speedSamples.length - 1];
+        if (newest.t <= cutoff) {
+          speedSamples = [];
+          return;
+        }
+        while (speedSamples.length > 1 && speedSamples[1].t <= cutoff) {
+          speedSamples.shift();
+        }
+        if (speedSamples.length > 1 && speedSamples[0].t < cutoff) {
+          var a = speedSamples[0], b = speedSamples[1];
+          var ratio = (cutoff - a.t) / (b.t - a.t);
+          speedSamples[0] = { t: cutoff, v: a.v + (b.v - a.v) * ratio };
+        }
+      }
+
+      function addSpeedSample(speed, now) {
+        if (lastValidSpeedAt !== null &&
+            (now < lastValidSpeedAt || now - lastValidSpeedAt >= SPEED_STALE_AFTER_MS)) {
+          resetSpeedSmoothing();
+        }
+        // Keep the endpoint in time even if the previous reading just expired,
+        // then clip the resulting segment to the current averaging window.
+        if (!speedSamples.length && previousSpeedSample) {
+          speedSamples.push(previousSpeedSample);
+        }
+        var prev = speedSamples[speedSamples.length - 1];
+        if (prev && now === prev.t) {
+          prev.v = speed;
+        } else {
+          speedSamples.push({ t: now, v: speed });
+        }
+        previousSpeedSample = { t: now, v: speed };
+        lastValidSpeedAt = now;
+        pruneSpeedSamples(now);
+
+        var integral = 0, duration = 0;
+        for (var i = 1; i < speedSamples.length; i++) {
+          var a = speedSamples[i - 1], b = speedSamples[i];
+          var elapsed = b.t - a.t;
+          integral += (a.v + b.v) / 2 * elapsed;
+          duration += elapsed;
+        }
+        lastSmoothedSpeed = duration > 0 ? integral / duration : speed;
+        return lastSmoothedSpeed;
+      }
+
+      function updateSpeedSmoothing() {
+        if (lastValidSpeedAt === null || (state.mode !== "gps" && state.mode !== "waiting")) return;
+        var now = Date.now();
+        var age = now - lastValidSpeedAt;
+        pruneSpeedSamples(now);
+        if (age > SPEED_STALE_AFTER_MS) {
+          var remaining = Math.max(0, 1 - (age - SPEED_STALE_AFTER_MS) / SPEED_DECAY_MS);
+          state.targetSpeed = lastSmoothedSpeed * remaining;
+        }
+      }
+
       function onFix(pos) {
         var c = pos.coords, now = pos.timestamp || Date.now();
         state.lastFixAt = Date.now();
@@ -590,7 +677,7 @@
         if (typeof c.heading === "number" && c.heading >= 0) state.heading = c.heading;
 
         var speed = null;
-        if (typeof c.speed === "number" && c.speed >= 0) speed = c.speed;
+        if (typeof c.speed === "number" && isFinite(c.speed) && c.speed >= 0) speed = c.speed;
 
         if (state.lastPos) {
           var dt = (now - state.lastPos.t) / 1000;
@@ -611,16 +698,10 @@
         if (speed !== null) {
           if (speed < 0.2) speed = 0;               // stationary clamp
           if (state.accuracy > 40 && speed < 0.6) speed = 0; // jitter in a poor fix
-          // Light smoothing; trust big changes quickly.
-          var jump = Math.abs(speed - state.targetSpeed);
-          var alpha = jump > 4 ? 0.85 : 0.55;
-          state.targetSpeed = state.targetSpeed + (speed - state.targetSpeed) * alpha;
+          state.targetSpeed = addSpeedSample(speed, state.lastFixAt);
           if (state.targetSpeed > state.maxSpeed) state.maxSpeed = state.targetSpeed;
-          // Update the readout right on the fix, so it stays current even
-          // if the browser throttles animation frames.
-          state.displaySpeed += (state.targetSpeed - state.displaySpeed) * 0.7;
+          // The animation loop eases the needle toward the averaged speed.
           pickScale();
-          renderNeedle();
           refreshText(false);
         }
         if (state.mode === "waiting") { setStatus("gps", "GPS live"); hideMessage(); }
@@ -694,6 +775,7 @@
         hideMessage();
         requestSensors();
         state.lastPos = null;
+        resetSpeedSmoothing();
         setStatus("waiting", "Waiting for GPS fix…");
         if (!state.tripStart) state.tripStart = Date.now();
         state.runningSince = Date.now();
@@ -732,6 +814,7 @@
           setStatus("idle", "Ready");
         } else {
           stopGps();
+          resetSpeedSmoothing();
           hideMessage();
           state.demoStart = Date.now();
           setStatus("demo", "Demo — not GPS");
@@ -764,6 +847,8 @@
           state.targetSpeed = Math.max(0, 6.5 + 6.5 * Math.sin(t * 0.45 - Math.PI / 2));
           state.heading = (t * 18) % 360;
         }
+
+        updateSpeedSmoothing();
 
         // Ease the needle toward the measured speed.
         var k = 1 - Math.exp(-dt * 5);

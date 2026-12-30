@@ -1,0 +1,816 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#002b36" />
+    <link rel="icon" href="data:," />
+    <title>Speedometer</title>
+    <style>
+      /* Fully self-contained: system fonts only, no external requests,
+         so the page works with no web connection once it is open.
+         High-contrast Solarized dark: base03 ground, base3 ink,
+         Solarized accents brightened for legibility on the dark ground.
+         Square corners throughout; boxes are reserved for buttons,
+         information sits on the ground separated by rules. */
+      :root {
+        color-scheme: dark;
+        --bg: #002b36;          /* base03 */
+        --bg2: #073642;         /* base02, button fill */
+        --ink: #fdf6e3;         /* base3 */
+        --ink2: #cfdcd8;        /* prose */
+        --muted: #9db4b4;       /* base1, brightened */
+        --faint: #6f8a8f;       /* minor ticks */
+        --line: #175263;        /* rules */
+        --line-strong: #2a7186; /* button borders */
+        --track: #0d4a5e;       /* arc track */
+        --accent: #f26b1d;      /* Solarized orange, brightened */
+        --accent-ink: #00202a;
+        --good: #a8cc1a;        /* Solarized green, brightened */
+        --warn: #e0aa00;        /* Solarized yellow, brightened */
+        --bad: #f2543a;         /* Solarized red, brightened */
+        --chip: #073642;
+        --chip-sel: #eee8d5;    /* base2 */
+        --chip-sel-ink: #002b36;
+        --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      }
+      * { box-sizing: border-box; border-radius: 0; }
+      html, body { margin: 0; }
+      html { background: var(--bg); }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+        padding: 14px 14px max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+        min-height: 100dvh;
+      }
+      main { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+      /* Status row */
+      .status-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        min-height: 36px; padding-bottom: 10px; border-bottom: 1px solid var(--line);
+      }
+      .status {
+        display: inline-flex; align-items: center; gap: 9px;
+        font-size: 0.95rem; font-weight: 600; color: var(--muted);
+      }
+      .dot { width: 10px; height: 10px; background: var(--muted); flex: none; }
+      .dot.live { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 25%, transparent); }
+      .dot.wait { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+      .dot.err { background: var(--bad); }
+      .dot.demo { background: var(--warn); }
+      @keyframes pulse { 50% { opacity: 0.35; } }
+      @media (prefers-reduced-motion: reduce) { .dot.wait { animation: none; } }
+      .accuracy {
+        font-family: var(--mono); font-size: 0.88rem; color: var(--muted);
+        font-variant-numeric: tabular-nums; white-space: nowrap;
+      }
+
+      /* Dial — no container, sits directly on the ground */
+      .dial-wrap { position: relative; padding: 2px 0 0; }
+      .dial-wrap svg { display: block; width: 100%; height: auto; }
+      .tick { stroke: var(--faint); }
+      .tick.major { stroke: var(--muted); }
+      .tick-label {
+        fill: var(--muted); font-family: var(--mono);
+        font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums;
+      }
+      .arc-track { fill: none; stroke: var(--track); stroke-width: 14; stroke-linecap: butt; }
+      .arc-value { fill: none; stroke: var(--accent); stroke-width: 14; stroke-linecap: butt; }
+      .needle { fill: var(--accent); }
+      .hub { fill: var(--ink); }
+      .hub-core { fill: var(--bg); }
+      .readout {
+        position: absolute; left: 0; right: 0; top: 61%;
+        text-align: center; pointer-events: none;
+      }
+      .readout .num {
+        font-family: var(--mono);
+        font-size: clamp(56px, 18vw, 96px);
+        line-height: 0.95; font-weight: 700; letter-spacing: -0.04em;
+        font-variant-numeric: tabular-nums; color: var(--ink);
+      }
+      .readout .unit {
+        font-family: var(--mono); font-size: 0.95rem; font-weight: 600;
+        letter-spacing: 0.08em; text-transform: uppercase;
+        color: var(--muted); margin-top: 6px;
+      }
+      .demo-flag {
+        position: absolute; top: 8px; right: 0;
+        font-family: var(--mono);
+        font-size: 0.78rem; font-weight: 700; letter-spacing: 0.14em;
+        color: var(--warn); border: 1.5px solid var(--warn);
+        padding: 3px 9px; display: none;
+      }
+      .demo-flag.on { display: block; }
+
+      /* Buttons — the only boxed elements */
+      .controls { display: flex; gap: 10px; }
+      button { font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+      button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+      .start-btn {
+        flex: 1; min-height: 58px; border: 1px solid var(--accent);
+        background: var(--accent); color: var(--accent-ink);
+        font-size: 1.1rem; font-weight: 800;
+        letter-spacing: 0.06em; text-transform: uppercase;
+      }
+      .start-btn.running { background: var(--chip); color: var(--ink); border-color: var(--line-strong); }
+      .demo-btn {
+        min-height: 58px; padding: 0 18px;
+        background: var(--chip); color: var(--ink);
+        border: 1px solid var(--line-strong);
+        font-weight: 700; font-size: 1rem;
+        letter-spacing: 0.06em; text-transform: uppercase;
+      }
+      .demo-btn:hover, .reset-btn:hover, .unit-tile:hover { border-color: var(--muted); }
+
+      /* Message — ruled off, not boxed */
+      .message {
+        display: none; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+        padding: 12px 0; font-size: 0.98rem; line-height: 1.5; color: var(--ink2);
+      }
+      .message.on { display: block; }
+      .message strong { display: block; margin-bottom: 4px; color: var(--warn); }
+
+      /* Unit conversion tiles — buttons, so boxed; tap to make main readout */
+      .units { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+      .unit-tile {
+        min-height: 72px; border: 1px solid var(--line-strong);
+        background: var(--chip); color: var(--ink);
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+        padding: 8px 4px;
+      }
+      .unit-tile .v {
+        font-family: var(--mono); font-size: 1.4rem; font-weight: 700;
+        font-variant-numeric: tabular-nums; line-height: 1.1;
+      }
+      .unit-tile .l {
+        font-family: var(--mono); font-size: 0.74rem; font-weight: 600;
+        letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted);
+      }
+      .unit-tile[aria-pressed="true"] { background: var(--chip-sel); border-color: var(--chip-sel); color: var(--chip-sel-ink); }
+      .unit-tile[aria-pressed="true"] .l { color: var(--chip-sel-ink); opacity: 0.7; }
+
+      /* Trip stats — ruled section, no container */
+      .stats { border-top: 1px solid var(--line); padding-top: 4px; }
+      .stats-head {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 8px 0 2px;
+      }
+      .stats-head .trip {
+        font-family: var(--mono); font-weight: 700; font-size: 1.02rem;
+        font-variant-numeric: tabular-nums;
+      }
+      .reset-btn {
+        min-height: 36px; padding: 0 14px;
+        background: var(--chip); color: var(--ink); border: 1px solid var(--line-strong);
+        font-weight: 700; font-size: 0.88rem;
+        letter-spacing: 0.05em; text-transform: uppercase;
+      }
+      .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 8px; padding-top: 12px; }
+      .stat { text-align: center; }
+      .stat .v {
+        font-family: var(--mono); font-size: 1.22rem; font-weight: 700;
+        font-variant-numeric: tabular-nums; line-height: 1.15; color: var(--ink);
+      }
+      .stat .l {
+        font-family: var(--mono); font-size: 0.72rem; font-weight: 600;
+        letter-spacing: 0.08em; text-transform: uppercase;
+        color: var(--muted); margin-top: 3px;
+      }
+
+      .note { color: var(--muted); font-size: 0.92rem; line-height: 1.55; margin: 0; }
+      details.offline { border-top: 1px solid var(--line); padding-bottom: 4px; }
+      details.offline summary {
+        min-height: 48px; display: flex; align-items: center;
+        font-weight: 700; cursor: pointer; list-style: none; color: var(--ink);
+      }
+      details.offline summary::-webkit-details-marker { display: none; }
+      details.offline summary::after { content: "+"; margin-left: auto; font-size: 1.3rem; color: var(--muted); }
+      details.offline[open] summary::after { content: "\2212"; }
+      details.offline ol { margin: 4px 0 10px; padding-left: 22px; line-height: 1.55; font-size: 0.95rem; color: var(--ink2); }
+      details.offline li { margin-bottom: 8px; }
+      details.offline p { line-height: 1.55; font-size: 0.95rem; margin: 0 0 10px; color: var(--ink2); }
+
+      /* Landscape phones: dial left, controls right */
+      @media (orientation: landscape) and (max-height: 520px) {
+        main { max-width: 900px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; }
+        .status-row { grid-column: 1 / -1; }
+        .dial-wrap { grid-row: span 4; }
+        .readout .num { font-size: clamp(44px, 10vw, 80px); }
+      }
+    </style>
+    <meta name="apple-mobile-web-app-title" content="Speedometer" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  </head>
+  <body>
+    <main>
+      <div class="status-row">
+        <span class="status"><span class="dot" id="dot"></span><span id="statusText">Ready</span></span>
+        <span class="accuracy" id="accuracy"></span>
+      </div>
+
+      <section class="dial-wrap" aria-label="Speedometer dial">
+        <span class="demo-flag" id="demoFlag">DEMO</span>
+        <svg id="dial" viewBox="0 0 340 300" role="img" aria-label="Analog speed gauge">
+          <path class="arc-track" id="arcTrack" d="" />
+          <path class="arc-value" id="arcValue" d="" />
+          <g id="ticks"></g>
+          <polygon class="needle" id="needle" points="" />
+          <circle class="hub" cx="170" cy="168" r="13" />
+          <circle class="hub-core" cx="170" cy="168" r="5" />
+        </svg>
+        <div class="readout">
+          <div class="num" id="bigNum">0.0</div>
+          <div class="unit" id="bigUnit">miles per hour</div>
+        </div>
+      </section>
+
+      <div class="controls">
+        <button class="start-btn" id="startBtn" type="button">Start GPS</button>
+        <button class="demo-btn" id="demoBtn" type="button">Demo</button>
+      </div>
+
+      <div class="message" id="message" role="alert"></div>
+
+      <section class="units" id="units" aria-label="Speed in other units. Tap to make it the main readout."></section>
+
+      <section class="stats" aria-label="Trip statistics">
+        <div class="stats-head">
+          <span class="trip" id="tripTime">Trip 0:00</span>
+          <button class="reset-btn" id="resetBtn" type="button">Reset trip</button>
+        </div>
+        <div class="stats-grid">
+          <div class="stat"><div class="v" id="statMax">—</div><div class="l" id="statMaxLabel">Max mph</div></div>
+          <div class="stat"><div class="v" id="statDist">—</div><div class="l" id="statDistLabel">Distance mi</div></div>
+          <div class="stat"><div class="v" id="statAvg">—</div><div class="l" id="statAvgLabel">Avg mph</div></div>
+          <div class="stat"><div class="v" id="statHeading">—</div><div class="l" id="statHeadingLabel">Course (GPS)</div></div>
+          <div class="stat"><div class="v" id="statCompass">—</div><div class="l">Compass</div></div>
+          <div class="stat"><div class="v" id="statPace">—</div><div class="l" id="statPaceLabel">Pace /mi</div></div>
+          <div class="stat"><div class="v" id="statAlt">—</div><div class="l" id="statAltLabel">Altitude ft</div></div>
+          <div class="stat"><div class="v" id="statMotion">—</div><div class="l">Motion m/s²</div></div>
+          <div class="stat"><div class="v" id="statFix">—</div><div class="l">GPS fix age</div></div>
+        </div>
+      </section>
+
+      <p class="note">
+        Speed comes from your iPhone&rsquo;s GPS, not the network &mdash; once this page is open it
+        needs no data connection at all. The screen stays awake while GPS is running.
+        For the best fix, keep Location Services on and give the phone a view of the sky.
+      </p>
+
+      <details class="offline">
+        <summary>Using it offline on iPhone</summary>
+        <ol>
+          <li><strong>First load needs a connection.</strong> Open this page once while you have
+            signal, tap <strong>Start GPS</strong>, and allow Location &mdash; and Motion &amp;
+            Orientation if asked (that powers the compass and motion readouts).</li>
+          <li><strong>After that, everything runs on the phone:</strong> GPS speed, course,
+            compass, unit conversions and the trip stats. No data connection is used and your
+            location is not sent anywhere.</li>
+          <li><strong>Keep the page open</strong> when you head out of coverage. The screen stays
+            awake while GPS is running, so it is ready the moment you glance at it.</li>
+          <li>If you opened this in Safari, <strong>Share &rarr; Add to Home Screen</strong> puts
+            an icon on your home screen for quick access.</li>
+        </ol>
+        <p>
+          One honest limit: this page is a single self-contained file with no external requests,
+          so there is nothing extra to download &mdash; but it cannot install its own offline
+          cache inside Muse or your browser. Reopening it from scratch with no connection
+          therefore depends on the app or browser having kept it cached, which is not guaranteed.
+          Opening it before you lose signal, and leaving it open, is the reliable way.
+        </p>
+        <p>
+          The motion readout is just the accelerometer&rsquo;s current jolt, shown for feel.
+          It is deliberately not used to calculate speed &mdash; accelerometers drift too much
+          for that; GPS is the speed source.
+        </p>
+      </details>
+    </main>
+
+    <script>
+      "use strict";
+
+      /* ---------- Units: everything is stored internally in metres/second ---------- */
+      var UNITS = [
+        { id: "mph",  label: "mph",   name: "miles per hour",    factor: 2.236936, dist: "mi",  distFactor: 0.000621371, imperial: true,
+          ladder: [12, 20, 40, 60, 80, 100, 120, 160, 200, 280, 400, 600] },
+        { id: "kmh",  label: "km/h",  name: "kilometres per hour", factor: 3.6,    dist: "km",  distFactor: 0.001,       imperial: false,
+          ladder: [20, 40, 60, 80, 100, 120, 160, 200, 240, 320, 480, 720] },
+        { id: "kn",   label: "knots", name: "knots",             factor: 1.943844, dist: "nm",  distFactor: 0.000539957, imperial: true,
+          ladder: [12, 20, 40, 60, 80, 100, 160, 240] },
+        { id: "ms",   label: "m/s",   name: "metres per second", factor: 1,        dist: "km",  distFactor: 0.001,       imperial: false,
+          ladder: [8, 12, 20, 40, 60, 80, 100] },
+        { id: "fts",  label: "ft/s",  name: "feet per second",   factor: 3.28084,  dist: "mi",  distFactor: 0.000621371, imperial: true,
+          ladder: [20, 40, 60, 100, 140, 200, 300, 500, 900] },
+        { id: "mach", label: "Mach",  name: "Mach (approx.)",    factor: 1 / 340.3, dist: "mi", distFactor: 0.000621371, imperial: true,
+          ladder: [0.04, 0.08, 0.12, 0.2, 0.4, 0.6, 0.8, 1, 1.6, 2.4] }
+      ];
+
+      var state = {
+        unit: UNITS[0],
+        mode: "idle",            // idle | waiting | gps | paused | demo | error
+        targetSpeed: 0,          // m/s, latest measured
+        displaySpeed: 0,         // m/s, eased toward target for the needle
+        scaleMax: 15,            // in current unit
+        watchId: null,
+        wakeLock: null,
+        lastFixAt: 0,
+        lastPos: null,           // {lat, lon, t}
+        heading: null,           // GPS course over ground, degrees
+        compass: null,           // device compass heading, degrees
+        motion: null,            // accelerometer magnitude, m/s^2 (display only)
+        sensorsOn: false,
+        altitude: null,          // metres
+        accuracy: null,          // metres
+        maxSpeed: 0,             // m/s
+        distance: 0,             // metres
+        tripStart: null,         // timestamp when GPS first ran after reset
+        tripElapsedBefore: 0,    // ms accumulated across pauses
+        runningSince: null,
+        demoStart: 0
+      };
+
+      /* ---------- DOM ---------- */
+      function $(id) { return document.getElementById(id); }
+      var dot = $("dot"), statusText = $("statusText"), accuracyEl = $("accuracy");
+      var bigNum = $("bigNum"), bigUnit = $("bigUnit"), demoFlag = $("demoFlag");
+      var startBtn = $("startBtn"), demoBtn = $("demoBtn"), resetBtn = $("resetBtn");
+      var messageEl = $("message");
+      var arcTrack = $("arcTrack"), arcValue = $("arcValue"), ticksG = $("ticks"), needle = $("needle");
+      var tileEls = {};
+
+      /* ---------- Formatting ---------- */
+      function fmtSpeed(ms, unit) {
+        var v = ms * unit.factor;
+        if (unit.id === "mach") return v.toFixed(3);
+        if (v < 10) return v.toFixed(1);
+        return String(Math.round(v));
+      }
+      function fmtPace(ms, perMetres) {
+        if (ms < 0.4) return "—";
+        var sec = perMetres / ms;
+        if (sec > 3599) return "—";
+        var m = Math.floor(sec / 60), s = Math.round(sec % 60);
+        if (s === 60) { m += 1; s = 0; }
+        return m + ":" + (s < 10 ? "0" : "") + s;
+      }
+      function fmtClock(ms) {
+        var sec = Math.floor(ms / 1000);
+        var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+        var mm = h > 0 && m < 10 ? "0" + m : String(m);
+        return (h > 0 ? h + ":" : "") + mm + ":" + (s < 10 ? "0" : "") + s;
+      }
+      var COMPASS = ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
+      function compass(deg) { return COMPASS[Math.round(deg / 22.5) % 16]; }
+
+      /* ---------- Dial geometry ----------
+         240° sweep: -120° (down-left, zero) to +120° (down-right, full scale),
+         angles measured clockwise from straight up. */
+      var CX = 170, CY = 168, R_ARC = 138, R_TICK_OUT = 120, R_LABEL = 90;
+      function polar(r, frac) {
+        var a = (-120 + 240 * frac) * Math.PI / 180;
+        return [CX + r * Math.sin(a), CY - r * Math.cos(a)];
+      }
+      function arcPath(r, f0, f1) {
+        var p0 = polar(r, f0), p1 = polar(r, f1);
+        var large = (f1 - f0) * 240 > 180 ? 1 : 0;
+        return "M " + p0[0].toFixed(1) + " " + p0[1].toFixed(1) +
+               " A " + r + " " + r + " 0 " + large + " 1 " + p1[0].toFixed(1) + " " + p1[1].toFixed(1);
+      }
+      arcTrack.setAttribute("d", arcPath(R_ARC, 0, 1));
+
+      function renderScale() {
+        var max = state.scaleMax;
+        var html = "";
+        for (var i = 0; i <= 20; i++) {
+          var f = i / 20, major = i % 5 === 0;
+          var p0 = polar(major ? R_TICK_OUT - 14 : R_TICK_OUT - 8, f);
+          var p1 = polar(R_TICK_OUT, f);
+          html += '<line class="tick' + (major ? " major" : "") + '" x1="' + p0[0].toFixed(1) +
+                  '" y1="' + p0[1].toFixed(1) + '" x2="' + p1[0].toFixed(1) + '" y2="' + p1[1].toFixed(1) +
+                  '" stroke-width="' + (major ? 3 : 1.6) + '" stroke-linecap="square"/>';
+          if (major) {
+            var lp = polar(R_LABEL, f);
+            var v = max * f;
+            var label = state.unit.id === "mach" ? String(parseFloat(v.toFixed(3))) : String(Math.round(v));
+            html += '<text class="tick-label" x="' + lp[0].toFixed(1) + '" y="' + (lp[1] + 5).toFixed(1) +
+                    '" text-anchor="middle">' + label + "</text>";
+          }
+        }
+        ticksG.innerHTML = html;
+      }
+
+      function pickScale() {
+        var v = state.displaySpeed * state.unit.factor;
+        var ladder = state.unit.ladder;
+        var want = ladder[ladder.length - 1];
+        for (var i = 0; i < ladder.length; i++) {
+          if (v <= ladder[i] * 0.92) { want = ladder[i]; break; }
+        }
+        // Scale up immediately; scale down only when well below, to avoid flicker.
+        if (want > state.scaleMax || v < state.scaleMax * 0.42) {
+          if (want !== state.scaleMax) { state.scaleMax = want; renderScale(); }
+        }
+      }
+
+      function renderNeedle() {
+        var v = state.displaySpeed * state.unit.factor;
+        var f = Math.max(0, Math.min(1, v / state.scaleMax));
+        var tip = polar(104, f);
+        var a = (-120 + 240 * f) * Math.PI / 180;
+        var px = Math.cos(a), py = Math.sin(a); // perpendicular
+        var b1 = [CX + px * 6, CY + py * 6];
+        var tail = [CX - Math.sin(a) * 17, CY + Math.cos(a) * 17];
+        var b2 = [CX - px * 6, CY - py * 6];
+        needle.setAttribute("points",
+          tip[0].toFixed(1) + "," + tip[1].toFixed(1) + " " +
+          b1[0].toFixed(1) + "," + b1[1].toFixed(1) + " " +
+          tail[0].toFixed(1) + "," + tail[1].toFixed(1) + " " +
+          b2[0].toFixed(1) + "," + b2[1].toFixed(1));
+        arcValue.setAttribute("d", f > 0.004 ? arcPath(R_ARC, 0, f) : "");
+      }
+
+      /* ---------- Unit tiles ---------- */
+      var unitsEl = $("units");
+      UNITS.forEach(function (u) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "unit-tile";
+        b.setAttribute("aria-pressed", u === state.unit ? "true" : "false");
+        b.setAttribute("aria-label", "Show " + u.name + " as the main readout");
+        b.innerHTML = '<span class="v">0.0</span><span class="l">' + u.label + "</span>";
+        b.addEventListener("click", function () { setUnit(u); });
+        unitsEl.appendChild(b);
+        tileEls[u.id] = b;
+      });
+
+      function setUnit(u) {
+        state.unit = u;
+        UNITS.forEach(function (x) {
+          tileEls[x.id].setAttribute("aria-pressed", x === u ? "true" : "false");
+        });
+        bigUnit.textContent = u.name;
+        // Reset scale to a walking-friendly default for the new unit; it grows as needed.
+        var v = state.displaySpeed * u.factor;
+        state.scaleMax = u.ladder[u.ladder.length - 1];
+        for (var i = 0; i < u.ladder.length; i++) {
+          if (v <= u.ladder[i] * 0.92) { state.scaleMax = u.ladder[i]; break; }
+        }
+        renderScale();
+        refreshText(true);
+      }
+
+      /* ---------- Text refresh ---------- */
+      var lastBig = "", lastTiles = {};
+      function refreshText(force) {
+        var big = fmtSpeed(state.displaySpeed, state.unit);
+        if (force || big !== lastBig) { bigNum.textContent = big; lastBig = big; }
+        UNITS.forEach(function (u) {
+          var t = fmtSpeed(state.displaySpeed, u);
+          if (force || lastTiles[u.id] !== t) {
+            tileEls[u.id].querySelector(".v").textContent = t;
+            lastTiles[u.id] = t;
+          }
+        });
+        refreshStats();
+      }
+
+      function tripElapsedMs() {
+        var ms = state.tripElapsedBefore;
+        if (state.runningSince) ms += Date.now() - state.runningSince;
+        return ms;
+      }
+
+      function refreshStats() {
+        var u = state.unit;
+        $("tripTime").textContent = "Trip " + fmtClock(tripElapsedMs());
+        $("statMaxLabel").textContent = "Max " + u.label;
+        $("statMax").textContent = state.maxSpeed > 0 ? fmtSpeed(state.maxSpeed, u) : "—";
+        $("statDistLabel").textContent = "Distance " + u.dist;
+        var d = state.distance * u.distFactor;
+        $("statDist").textContent = state.distance > 0 ? (d < 10 ? d.toFixed(2) : d.toFixed(1)) : "—";
+        $("statAvgLabel").textContent = "Avg " + u.label;
+        var elapsed = tripElapsedMs() / 1000;
+        $("statAvg").textContent = (elapsed > 5 && state.distance > 0)
+          ? fmtSpeed(state.distance / elapsed, u) : "—";
+        if (state.heading != null) {
+          $("statHeadingLabel").textContent = "Course (GPS)";
+          $("statHeading").textContent = compass(state.heading) + " " + Math.round(state.heading) + "°";
+        } else if (state.compass != null) {
+          $("statHeadingLabel").textContent = "Heading (compass)";
+          $("statHeading").textContent = compass(state.compass) + " " + Math.round(state.compass) + "°";
+        } else {
+          $("statHeadingLabel").textContent = "Course (GPS)";
+          $("statHeading").textContent = "—";
+        }
+        $("statCompass").textContent = state.compass == null
+          ? "—" : compass(state.compass) + " " + Math.round(state.compass) + "°";
+        $("statMotion").textContent = state.motion == null ? "—" : state.motion.toFixed(1);
+        $("statFix").textContent = state.lastFixAt
+          ? Math.max(0, Math.round((Date.now() - state.lastFixAt) / 1000)) + "s" : "—";
+        if (u.imperial) {
+          $("statAltLabel").textContent = "Altitude ft";
+          $("statAlt").textContent = state.altitude == null ? "—" : String(Math.round(state.altitude * 3.28084));
+          $("statPaceLabel").textContent = "Pace /mi";
+          $("statPace").textContent = fmtPace(state.displaySpeed, 1609.344);
+        } else {
+          $("statAltLabel").textContent = "Altitude m";
+          $("statAlt").textContent = state.altitude == null ? "—" : String(Math.round(state.altitude));
+          $("statPaceLabel").textContent = "Pace /km";
+          $("statPace").textContent = fmtPace(state.displaySpeed, 1000);
+        }
+        if (state.accuracy != null && (state.mode === "gps" || state.mode === "waiting")) {
+          accuracyEl.textContent = u.imperial
+            ? "GPS ±" + Math.round(state.accuracy * 3.28084) + " ft"
+            : "GPS ±" + Math.round(state.accuracy) + " m";
+        } else {
+          accuracyEl.textContent = "";
+        }
+      }
+
+      /* ---------- Status / messages ---------- */
+      function setStatus(mode, text) {
+        state.mode = mode;
+        statusText.textContent = text;
+        dot.className = "dot" + (mode === "gps" ? " live" :
+          mode === "waiting" ? " wait" :
+          mode === "error" ? " err" :
+          mode === "demo" ? " demo" : "");
+        demoFlag.className = "demo-flag" + (mode === "demo" ? " on" : "");
+        var running = mode === "gps" || mode === "waiting";
+        startBtn.textContent = running ? "Pause" : (mode === "paused" ? "Resume GPS" : "Start GPS");
+        startBtn.className = "start-btn" + (running ? " running" : "");
+        demoBtn.textContent = mode === "demo" ? "Stop demo" : "Demo";
+      }
+      function showMessage(title, body) {
+        messageEl.innerHTML = "<strong></strong><span></span>";
+        messageEl.querySelector("strong").textContent = title;
+        messageEl.querySelector("span").textContent = body;
+        messageEl.className = "message on";
+      }
+      function hideMessage() { messageEl.className = "message"; }
+
+      /* ---------- Wake lock (keep the screen on while running) ---------- */
+      function requestWakeLock() {
+        if (!("wakeLock" in navigator)) return;
+        navigator.wakeLock.request("screen").then(function (lock) {
+          state.wakeLock = lock;
+        }).catch(function () { /* not fatal */ });
+      }
+      function releaseWakeLock() {
+        if (state.wakeLock) { state.wakeLock.release().catch(function () {}); state.wakeLock = null; }
+      }
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "visible" &&
+            (state.mode === "gps" || state.mode === "waiting")) requestWakeLock();
+      });
+
+      /* ---------- GPS ---------- */
+      function haversine(lat1, lon1, lat2, lon2) {
+        var R = 6371000, p = Math.PI / 180;
+        var dLat = (lat2 - lat1) * p, dLon = (lon2 - lon1) * p;
+        var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(lat1 * p) * Math.cos(lat2 * p) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return 2 * R * Math.asin(Math.sqrt(a));
+      }
+
+      function onFix(pos) {
+        var c = pos.coords, now = pos.timestamp || Date.now();
+        state.lastFixAt = Date.now();
+        state.accuracy = (typeof c.accuracy === "number") ? c.accuracy : null;
+        if (typeof c.altitude === "number") state.altitude = c.altitude;
+        if (typeof c.heading === "number" && c.heading >= 0) state.heading = c.heading;
+
+        var speed = null;
+        if (typeof c.speed === "number" && c.speed >= 0) speed = c.speed;
+
+        if (state.lastPos) {
+          var dt = (now - state.lastPos.t) / 1000;
+          var delta = haversine(state.lastPos.lat, state.lastPos.lon, c.latitude, c.longitude);
+          if (dt > 0.4 && dt < 30) {
+            var implied = delta / dt;
+            // Fall back to position-derived speed when the device gives none.
+            if (speed === null && implied < 120) speed = implied;
+            // Accumulate trip distance, ignoring jitter inside the error circle.
+            var acc = state.accuracy || 10;
+            if (delta > Math.max(2, acc * 0.4) && implied < 120 && acc < 65) {
+              state.distance += delta;
+            }
+          }
+        }
+        state.lastPos = { lat: c.latitude, lon: c.longitude, t: now };
+
+        if (speed !== null) {
+          if (speed < 0.2) speed = 0;               // stationary clamp
+          if (state.accuracy > 40 && speed < 0.6) speed = 0; // jitter in a poor fix
+          // Light smoothing; trust big changes quickly.
+          var jump = Math.abs(speed - state.targetSpeed);
+          var alpha = jump > 4 ? 0.85 : 0.55;
+          state.targetSpeed = state.targetSpeed + (speed - state.targetSpeed) * alpha;
+          if (state.targetSpeed > state.maxSpeed) state.maxSpeed = state.targetSpeed;
+          // Update the readout right on the fix, so it stays current even
+          // if the browser throttles animation frames.
+          state.displaySpeed += (state.targetSpeed - state.displaySpeed) * 0.7;
+          pickScale();
+          renderNeedle();
+          refreshText(false);
+        }
+        if (state.mode === "waiting") { setStatus("gps", "GPS live"); hideMessage(); }
+        refreshStats();
+      }
+
+      function onError(err) {
+        if (err.code === 1) { // permission denied
+          stopGps();
+          setStatus("error", "Location off");
+          showMessage("Location permission needed",
+            "Allow location for this page, then tap Start GPS. On iPhone: Settings → Privacy & Security → Location Services (on), and allow location for your browser or Muse. Speed is calculated on the phone — your location is not sent anywhere.");
+        } else if (err.code === 3) { // timeout: keep watching, just report
+          if (state.mode !== "gps") setStatus("waiting", "Waiting for GPS fix…");
+        } else {
+          setStatus("waiting", "GPS unavailable — retrying…");
+        }
+      }
+
+      /* Compass + accelerometer. Supplementary only: heading falls back to the
+         compass when GPS gives no course, and motion is display-only. */
+      function onOrientation(e) {
+        var h = null;
+        if (typeof e.webkitCompassHeading === "number" && e.webkitCompassHeading >= 0 &&
+            (typeof e.webkitCompassAccuracy !== "number" || e.webkitCompassAccuracy >= 0)) {
+          h = e.webkitCompassHeading; // iOS: degrees clockwise from north
+        } else if (e.absolute && typeof e.alpha === "number") {
+          h = (360 - e.alpha) % 360;
+        }
+        if (h !== null) state.compass = h;
+      }
+      function onMotion(e) {
+        var a = e.acceleration, mag = null;
+        if (a && typeof a.x === "number") {
+          mag = Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+        } else if (e.accelerationIncludingGravity &&
+                   typeof e.accelerationIncludingGravity.x === "number") {
+          var g = e.accelerationIncludingGravity;
+          mag = Math.abs(Math.sqrt(g.x * g.x + g.y * g.y + g.z * g.z) - 9.81);
+        }
+        if (mag !== null) {
+          // Peak-hold with decay so the number is readable, not a blur.
+          state.motion = Math.max(mag, (state.motion || 0) * 0.92);
+        }
+      }
+      function requestSensors() {
+        if (state.sensorsOn) return;
+        state.sensorsOn = true;
+        function addListeners() {
+          window.addEventListener("deviceorientation", onOrientation);
+          window.addEventListener("devicemotion", onMotion);
+        }
+        var chain = Promise.resolve();
+        [window.DeviceOrientationEvent, window.DeviceMotionEvent].forEach(function (Ctor) {
+          if (Ctor && typeof Ctor.requestPermission === "function") {
+            chain = chain.then(function () {
+              return Ctor.requestPermission().catch(function () { return "denied"; });
+            });
+          }
+        });
+        chain.then(addListeners).catch(addListeners);
+      }
+
+      function startGps() {
+        if (!("geolocation" in navigator)) {
+          setStatus("error", "No GPS available");
+          showMessage("Geolocation not available",
+            "This browser does not expose GPS to web pages. Try Safari on your iPhone. You can still tap Demo to see the gauge and unit conversions.");
+          return;
+        }
+        hideMessage();
+        requestSensors();
+        state.lastPos = null;
+        setStatus("waiting", "Waiting for GPS fix…");
+        if (!state.tripStart) state.tripStart = Date.now();
+        state.runningSince = Date.now();
+        requestWakeLock();
+        state.watchId = navigator.geolocation.watchPosition(onFix, onError, {
+          enableHighAccuracy: true,
+          maximumAge: 1000,
+          timeout: 20000
+        });
+      }
+
+      function stopGps() {
+        if (state.watchId !== null) {
+          navigator.geolocation.clearWatch(state.watchId);
+          state.watchId = null;
+        }
+        if (state.runningSince) {
+          state.tripElapsedBefore += Date.now() - state.runningSince;
+          state.runningSince = null;
+        }
+        releaseWakeLock();
+      }
+
+      startBtn.addEventListener("click", function () {
+        if (state.mode === "gps" || state.mode === "waiting") {
+          stopGps();
+          setStatus("paused", "Paused");
+        } else {
+          startGps();
+        }
+      });
+
+      demoBtn.addEventListener("click", function () {
+        if (state.mode === "demo") {
+          state.targetSpeed = 0;
+          setStatus("idle", "Ready");
+        } else {
+          stopGps();
+          hideMessage();
+          state.demoStart = Date.now();
+          setStatus("demo", "Demo — not GPS");
+        }
+      });
+
+      resetBtn.addEventListener("click", function () {
+        state.maxSpeed = 0;
+        state.distance = 0;
+        state.tripElapsedBefore = 0;
+        state.tripStart = state.runningSince ? Date.now() : null;
+        if (state.runningSince) state.runningSince = Date.now();
+        refreshStats();
+      });
+
+      /* ---------- Animation loop ---------- */
+      var lastFrame = performance.now(), lastTextAt = 0, lastStaleCheck = 0, rafScheduled = false;
+      function scheduleFrame() {
+        if (rafScheduled) return;
+        rafScheduled = true;
+        requestAnimationFrame(function (t) { rafScheduled = false; frame(t); });
+      }
+      function frame(now) {
+        var dt = Math.min(0.3, (now - lastFrame) / 1000);
+        lastFrame = now;
+
+        if (state.mode === "demo") {
+          var t = (Date.now() - state.demoStart) / 1000;
+          // Sweep up to ~13 m/s (29 mph) and back, like a ride around the block.
+          state.targetSpeed = Math.max(0, 6.5 + 6.5 * Math.sin(t * 0.45 - Math.PI / 2));
+          state.heading = (t * 18) % 360;
+        }
+
+        // Ease the needle toward the measured speed.
+        var k = 1 - Math.exp(-dt * 5);
+        state.displaySpeed += (state.targetSpeed - state.displaySpeed) * k;
+        if (Math.abs(state.targetSpeed - state.displaySpeed) < 0.01) {
+          state.displaySpeed = state.targetSpeed;
+        }
+
+        pickScale();
+        renderNeedle();
+
+        if (now - lastTextAt > 120) { refreshText(false); lastTextAt = now; }
+
+        // Flag a stale fix (tunnel, indoors) without dropping the watch.
+        if (now - lastStaleCheck > 1000) {
+          lastStaleCheck = now;
+          if (state.mode === "gps" && Date.now() - state.lastFixAt > 12000) {
+            statusText.textContent = "Signal lost — last fix " +
+              Math.round((Date.now() - state.lastFixAt) / 1000) + "s ago";
+            dot.className = "dot wait";
+          } else if (state.mode === "gps") {
+            statusText.textContent = "GPS live";
+            dot.className = "dot live";
+          }
+          refreshStats();
+        }
+        scheduleFrame();
+      }
+
+      setInterval(function () {
+        if (performance.now() - lastFrame > 600) frame(performance.now());
+      }, 250);
+
+      /* ---------- Init ---------- */
+      setUnit(UNITS[0]);
+      setStatus("idle", "Ready");
+      renderNeedle();
+      scheduleFrame();
+    </script>
+    <script>
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", function () {
+          navigator.serviceWorker.register("./sw.js", { scope: "./", updateViaCache: "none" }).catch(function (err) {
+            console.error("Service worker registration failed:", err);
+          });
+        });
+      }
+    </script>
+  </body>
+</html>

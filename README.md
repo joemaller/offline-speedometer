@@ -1,17 +1,43 @@
 # Offline Speedometer
 
-A single-page GPS speedometer web app made to be added to the iOS Home Screen.
+An offline-capable GPS speedometer progressive web app for the iPhone Home Screen. It shows smoothed speed readings and is a single HTML file, with no tracking and no backend.
 
-## Hosting
+**[Open Offline Speedometer](https://joemaller.github.io/offline-speedometer/)**
 
-Served over HTTPS on the Tailscale network only, from `webcam-reflector`:
+## Install on iPhone
 
-- URL: https://webcam-reflector.tail9111e2.ts.net/speedometer/
-- Files on the host: `/srv/speedometer`
-- Serve config: `sudo tailscale serve --bg --set-path /speedometer /srv/speedometer`
+1. Open [Offline Speedometer](https://joemaller.github.io/offline-speedometer/) in Safari on your iPhone.
+2. Tap **Start GPS** and allow location access.
+3. Tap **Share**, then **Add to Home Screen**.
+4. Launch the app from its Home Screen icon.
 
-Location access needs HTTPS. `sw.js` caches the files so the app opens offline after the first load.
+After the first load, the app works offline.
 
-## Deploy
+### Tips
 
-Copy the files to `/srv/speedometer` on webcam-reflector. When you change cached files, bump the cache name in `sw.js` so phones get the new version.
+- Location permission must be set to **While Using the App**. You can check this in **Settings → Privacy & Security → Location Services**.
+- Keep the screen on while using the speedometer.
+- GPS works best with a clear view of the sky.
+- Speed readings are averaged over the past few seconds to reduce jitter.
+
+## Updating
+
+Push changes to `main`, and GitHub Pages will redeploy the site automatically. When you change cached files, bump the cache name in `sw.js` (for example, from `speedometer-v4` to `speedometer-v5`) so installed copies pick up the new version.
+
+## Local development
+
+Serve this folder over HTTPS or from localhost. Browsers only allow geolocation in a secure context.
+
+```sh
+python3 -m http.server 8000
+```
+
+Then open http://localhost:8000/.
+
+## How this came to be
+
+I asked Muse, an AI assistant, to make me a speedometer web app. It worked, but I couldn't add the page hosted on muse.ai to my iPhone's Home Screen because muse.ai's own web app manifest took over the URL.
+
+I moved it onto a small home server and served it over Tailscale, adding a proper icon, its own manifest, and offline caching. Offline support matters to me because I'm often somewhere without cell service.
+
+After putting it in a GitHub repo, I listed a few improvements: move the GPS status out from under the iPhone status bar, tuck the Demo button out of the way, remove the big hub in the center, use a lighter font for the speed, and average the readings to fix jitter. It's now published on GitHub Pages, where it updates whenever code is pushed.
